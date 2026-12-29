@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kurdish Subtitles</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root { color-scheme: light dark; }
+body { margin:0; font-family:Vazirmatn,system-ui,sans-serif; }
+main { max-width:900px; margin:auto; padding:20px; }
+[hidden] { display:none !important; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+input[type=url] { flex:1; min-width:220px; }
+input, button { font:inherit; padding:10px; }
+#screen { position:relative; aspect-ratio:16/9; background:#000; margin:16px 0; container-type:inline-size; }
+#screen iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+#sub { position:absolute; left:3%; right:3%; bottom:var(--bottom,13%); text-align:center; pointer-events:none;
+       z-index:2; font-weight:800; line-height:1.8; font-size:max(11px, calc(var(--size,4.5) * 1cqw)); }
+#sub span { background:var(--back,rgba(0,0,0,.75)); color:var(--color,#fff); padding:1px 8px; border-radius:6px;
+            text-shadow:0 0 3px #000, 0 1px 2px #000;
+            box-decoration-break:clone; -webkit-box-decoration-break:clone; }
+#screen:fullscreen { aspect-ratio:auto; margin:0; }
+#grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:16px; }
+#grid a { color:inherit; text-decoration:none; }
+#grid img { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:8px; }
+#grid span { display:block; overflow-wrap:anywhere; }
+#controls details { margin-top:12px; }
+#controls summary { cursor:pointer; font-weight:800; padding:10px 0; }
+#controls label { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:44px; }
+#controls label input, #controls select { width:55%; min-height:36px; }
+button, input, select { min-height:44px; box-sizing:border-box; font-size:16px; }
+#screen.big { position:fixed; inset:0; z-index:10; margin:0; aspect-ratio:auto; }
+#close { position:absolute; top:8px; left:8px; z-index:3; }
+@media (max-width:600px) {
+  main { padding:10px; }
+  h1 { font-size:22px; }
+  #url { flex-basis:100%; }
+  .row button, #controls > button, #reset { width:100%; }
+  #grid { grid-template-columns:1fr !important; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Kurdish Subtitles</h1>
+<p id="back" hidden><a href="#">All videos</a></p>
+<div id="grid"></div>
+<div class="row" id="form">
+  <input id="url" type="url" placeholder="Paste a YouTube link">
+  <button id="go">Translate and play</button>
+</div>
+<p id="message" role="status"></p>
+<div id="screen"><div id="player"></div><div id="sub" dir="rtl" lang="ckb"></div><button id="close" hidden>Close</button></div>
+<div id="controls">
+  <button id="full">Full screen</button>
+  <details>
+    <summary>Text style</summary>
+    <label>Size <input id="size" type="range" min="2" max="10" step="0.25"></label>
+    <label>Height <input id="bottom" type="range" min="1" max="75"></label>
+    <label>Text color <input id="color" type="color"></label>
+    <label>Background color <input id="backColor" type="color"></label>
+    <label>Background strength <input id="backAlpha" type="range" min="0" max="100" step="5"></label>
+    <label>Bold <select id="weight"><option value="800">Yes</option><option value="500">No</option></select></label>
+    <button id="reset">Reset</button>
+  </details>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let player, lines = [], shown = "";
+
+function play(id) {
+  if (player) { player.loadVideoById(id); return; }
+  player = new YT.Player("player", {
+    videoId: id,
+    playerVars: {autoplay: 1, fs: 0, playsinline: 1, origin: location.origin},
+    events: {onError: () => $("message").textContent =
+      "YouTube does not allow this video to play here. Try another video."}
+  });
+}
+
+$("go").onclick = async () => {
+  $("go").disabled = true;
+  $("message").textContent = "Reading and translating. Long videos take some minutes.";
+  try {
+    const response = await fetch("/subtitles", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({url: $("url").value})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    lines = data.lines;
+    $("message").textContent = data.note;
+    play(data.id);
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+  $("go").disabled = false;
+};
+
+setInterval(() => {
+  if (!player || !player.getCurrentTime) return;
+  const now = player.getCurrentTime();
+  const line = lines.find(l => now >= l.start && now < l.end + 0.3);
+  const text = line ? line.text : "";
+  if (text === shown) return;
+  shown = text;
+  const span = document.createElement("span");
+  span.textContent = text;
+  $("sub").replaceChildren(...(text ? [span] : []));
+}, 100);
+
+const DEFAULTS = {size: "4.5", bottom: "13", color: "#ffffff", backColor: "#000000",
+                  backAlpha: "75", weight: "800"};
+
+function applyStyle() {
+  const style = {};
+  for (const key in DEFAULTS) style[key] = $(key).value;
+  const sub = $("sub");
+  sub.style.setProperty("--size", style.size);
+  sub.style.setProperty("--bottom", style.bottom + "%");
+  sub.style.setProperty("--color", style.color);
+  const alpha = Math.round(style.backAlpha * 2.55).toString(16).padStart(2, "0");
+  sub.style.setProperty("--back", style.backColor + alpha);
+  sub.style.fontWeight = style.weight;
+  try { localStorage.setItem("subStyle", JSON.stringify(style)); } catch (e) {}
+}
+
+function fillStyle(values) {
+  for (const key in DEFAULTS) $(key).value = values[key] ?? DEFAULTS[key];
+  applyStyle();
+}
+
+for (const key in DEFAULTS) $(key).oninput = applyStyle;
+$("reset").onclick = () => fillStyle(DEFAULTS);
+let savedStyle = {};
+try { savedStyle = JSON.parse(localStorage.getItem("subStyle")) || {}; } catch (e) {}
+fillStyle(savedStyle);
+
+// iPhone has no real full screen for this, so the video box fills the page instead
+const close = () => $("screen").classList.remove("big");
+$("full").onclick = async () => {
+  if ($("screen").requestFullscreen) {
+    await $("screen").requestFullscreen();
+    screen.orientation?.lock?.("landscape").catch(() => {});
+  } else {
+    $("screen").classList.add("big");
+    $("close").hidden = false;
+  }
+};
+$("close").onclick = () => { close(); $("close").hidden = true; };
+
+// On GitHub this same page shows the list, or one video (link ends with #ID)
+const online = !["127.0.0.1", "localhost"].includes(location.hostname);
+
+async function load(file) {
+  const response = await fetch(file, {cache: "no-cache"});
+  if (!response.ok) throw new Error("Not ready yet. Wait a minute and refresh.");
+  return response.json();
+}
+
+window.onYouTubeIframeAPIReady = async () => {
+  if (!online) return;
+  $("form").hidden = true;
+  const id = location.hash.slice(1);
+  try {
+    if (/^[\w-]{11}$/.test(id)) {
+      $("back").hidden = false;
+      lines = (await load(id + ".json")).lines;
+      play(id);
+      return;
+    }
+    $("screen").hidden = $("controls").hidden = true;
+    for (const video of await load("videos.json")) {
+      const link = document.createElement("a");
+      link.href = "#" + video.id;
+      const picture = document.createElement("img");
+      picture.src = `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`;
+      picture.alt = "";
+      const title = document.createElement("span");
+      title.dir = "auto";
+      title.textContent = video.title;
+      link.append(picture, title);
+      $("grid").append(link);
+    }
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+};
+window.onhashchange = () => { if (online) location.reload(); };
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
